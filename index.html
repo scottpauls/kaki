@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kaki 書 – Japanese practice</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f4efe4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kaki">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{
+  --paper:#f4efe4; --card:#fffdf8; --ink:#1d1b19; --mute:#7a7364; --line:#e2dac8;
+  --red:#c8442e; --indigo:#2b3a67; --green:#2f7d4f; --r:16px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Segoe UI",sans-serif;
+  -webkit-user-select:none;user-select:none;overscroll-behavior:none}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);min-height:100vh}
+.jp{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
+header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--paper);z-index:5}
+.brand{font-weight:700;font-size:20px;letter-spacing:.02em}
+.brand b{color:var(--red);font-family:"Hiragino Mincho ProN","Yu Mincho",serif;font-size:26px;margin-right:6px;vertical-align:-2px}
+nav{display:flex;gap:6px;margin-left:auto}
+nav button{border:0;background:transparent;padding:10px 18px;border-radius:999px;font:inherit;font-weight:600;color:var(--mute);cursor:pointer}
+nav button.on{background:var(--ink);color:var(--paper)}
+main{max-width:1180px;margin:0 auto;padding:22px}
+.view{display:none}.view.on{display:block}
+button{font:inherit}
+.btn{border:1px solid var(--line);background:var(--card);padding:10px 16px;border-radius:12px;cursor:pointer;font-weight:600;color:var(--ink);min-height:44px}
+.btn:active{transform:scale(.98)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.red{background:var(--red);color:#fff;border-color:var(--red)}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.seg{display:inline-flex;background:#e9e2d1;border-radius:12px;padding:3px}
+.seg button{border:0;background:transparent;padding:9px 16px;border-radius:10px;font-weight:600;color:var(--mute);cursor:pointer;min-height:40px}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px #0002}
+/* write */
+.writegrid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:26px;align-items:start}
+@media (max-width:900px){.writegrid{grid-template-columns:1fr}}
+.padcard{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px}
+.padhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.padtitle{display:flex;align-items:baseline;gap:10px;margin-right:auto}
+.padtitle .big{font-size:34px;line-height:1}
+.padtitle .ro{font-size:22px;font-weight:700;color:var(--indigo)}
+.tools{display:flex;gap:8px;flex-wrap:wrap}
+svg.pad{display:block;width:100%;max-width:640px;aspect-ratio:1;margin:0 auto;background:#fffefa;border:1px solid var(--line);border-radius:14px;touch-action:none;cursor:crosshair}
+.pad .grid{stroke:#e9e1cf;stroke-width:.5;stroke-dasharray:2 2;fill:none}
+.pad .frame{stroke:#d9cfb8;stroke-width:.8;fill:none}
+.pad .guide path{stroke:#ddd5c3;stroke-width:4;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pad .done path,.pad .watch path{stroke:var(--ink);stroke-width:2.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.pad .ink{color:var(--ink)}
+.pad .ink line{stroke:currentColor;stroke-linecap:round}
+.pad .ink.bad{color:var(--red)}
+.pad .ink.good{color:var(--green)}
+.pad .ref path{stroke:var(--green);stroke-width:3.5;opacity:.3;fill:none;stroke-linecap:round}
+.pad .hint path{stroke:var(--red);stroke-width:4;fill:none;stroke-linecap:round;stroke-linejoin:round;animation:pulse 1s ease-in-out infinite}
+.writegrid.nochart{grid-template-columns:1fr}.writegrid.nochart .picker{display:none}
+.chip .r{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 3px}
+.padtitle .rd{font-size:15px;color:var(--mute)}
+@keyframes pulse{50%{opacity:.25}}
+.pad .dot{fill:var(--red)}
+.pad .dotn{fill:#fff;font:700 4.6px -apple-system,sans-serif;text-anchor:middle;pointer-events:none}
+.msg{min-height:28px;margin:12px 4px 0;text-align:center;font-weight:600;color:var(--mute)}
+.msg.ok{color:var(--green)}.msg.no{color:var(--red)}
+.picker{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;max-height:calc(100vh - 120px);overflow:auto;overflow-x:hidden}
+.seg{max-width:100%}
+@media (max-width:900px){.picker{max-height:none}}
+.picker h4{margin:14px 4px 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.chips{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.chip{position:relative;border:1px solid var(--line);background:#fff;border-radius:12px;padding:8px 0 4px;cursor:pointer;text-align:center;min-height:58px}
+.chip .c{font-size:26px;line-height:1.1;display:block}
+.chip .r{font-size:11px;color:var(--mute)}
+.chip.sel{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.chip i{position:absolute;top:5px;right:6px;width:7px;height:7px;border-radius:50%;background:#ddd}
+.chip i.l1{background:#e3b341}.chip i.l2{background:var(--green)}
+.ppick{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px}
+.legend{font-size:12px;color:var(--mute)}
+/* quiz */
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:24px}
+.modes{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin:14px 0}
+.mode{text-align:left;border:1px solid var(--line);background:#fff;border-radius:16px;padding:16px;cursor:pointer}
+.mode b{display:block;font-size:17px}.mode span{color:var(--mute);font-size:14px}
+.mode:active{transform:scale(.99)}
+.qhead{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.bar{flex:1;height:8px;background:#e9e2d1;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--red);transition:width .3s}
+.prompt{text-align:center;padding:10px 0 20px}
+.prompt .q{font-size:76px;line-height:1.1}
+.prompt .q.sm{font-size:44px}
+.prompt .sub{color:var(--mute);margin-top:6px;font-size:18px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:760px;margin:0 auto}
+@media (max-width:620px){.opts{grid-template-columns:1fr}}
+.opt{border:2px solid var(--line);background:#fff;border-radius:16px;padding:18px 12px;font-size:20px;font-weight:600;cursor:pointer;min-height:64px}
+.opt.right{border-color:var(--green);background:#e8f4ec}.opt.wrong{border-color:var(--red);background:#fbe9e5}
+.opt.jpo{font-size:26px}.opt small{display:block;font-size:13px;color:var(--mute);font-weight:500}
+.fb{text-align:center;min-height:30px;margin-top:16px;font-weight:700}
+.result{text-align:center;padding:20px}
+.result .n{font-size:64px;font-weight:800}
+/* words */
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+@media (max-width:900px){.cols{grid-template-columns:1fr}}
+textarea{width:100%;min-height:190px;border:1px solid var(--line);border-radius:14px;padding:12px;font:16px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text;resize:vertical}
+.hint2{color:var(--mute);font-size:14px;margin:6px 0 12px}
+.wl{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:14px;background:#fff}
+.wrow{display:grid;grid-template-columns:1.1fr 1fr 1.4fr 70px 36px;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.wrow:last-child{border:0}
+.wrow .jp{font-size:20px}.wrow small{color:var(--mute)}
+.wrow button.x{border:0;background:transparent;font-size:20px;color:var(--mute);cursor:pointer}
+.pill{font-size:12px;background:#e9e2d1;border-radius:99px;padding:2px 8px;text-align:center}
+h2{margin:0 0 4px;font-size:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.note{background:#efe8d6;border-radius:12px;padding:12px 14px;font-size:14px;color:#5c5545}
+.spk{border:0;background:transparent;font-size:22px;cursor:pointer;padding:4px 8px}
+
+/* progress */
+.pgtop{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+@media (max-width:760px){.pgtop{grid-template-columns:1fr}}
+.pgcard{padding:20px}
+.pgbig{font-size:46px;font-weight:800;line-height:1}
+.pgl{color:var(--mute);font-weight:600;margin-top:4px}
+.pgsh{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.pgsh span{color:var(--mute);font-size:14px}
+#pg-chart{width:100%;height:auto;display:block;touch-action:manipulation}
+.tip{position:absolute;display:none;pointer-events:none;background:#191919;color:#efefef;border-radius:8px;padding:6px 10px;font-size:13px;line-height:1.35;white-space:nowrap}
+details{margin-top:8px;color:var(--mute);font-size:14px}summary{cursor:pointer}
+.tbl{border-collapse:collapse;margin-top:8px;font-size:14px;color:var(--ink)}.tbl th,.tbl td{padding:4px 14px 4px 0;text-align:left}
+.pgset{margin:14px 0 6px}
+.tiles{display:flex;flex-wrap:wrap;gap:4px}
+.tile{display:inline-flex;align-items:center;justify-content:center;border-radius:6px;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;color:var(--ink);overflow:hidden;white-space:nowrap}
+.tile.kana{width:34px;height:34px;font-size:19px}.tile.kj{width:28px;height:28px;font-size:16px}.tile.wd{height:30px;padding:0 9px;font-size:15px}
+.t0{background:#ebe5d5;color:#8a8372}.t1{background:#9dc8f7}.t2{background:#519ced}.t3{background:#1757ac;color:#fff}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 4px -1px 0}
+.weak{display:flex;flex-wrap:wrap;gap:10px}
+.wk{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px 14px;background:#fff}
+.wkc{font-size:26px}.wk small{color:var(--mute)}
+select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:#fff}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>書</b>Kaki <small style="font-weight:500;color:var(--mute);font-size:12px">v5</small></div>
+  <nav>
+    <button data-v="write" class="on">Write</button>
+    <button data-v="quiz">Quiz</button>
+    <button data-v="progress">Progress</button>
+    <button data-v="words">Words</button>
+  </nav>
+</header>
+<main>
+  <!-- WRITE -->
+  <section id="v-write" class="view on">
+    <div class="writegrid">
+      <div class="padcard">
+        <div class="padhead">
+          <div class="padtitle"><span class="big jp" id="w-char">あ</span><span class="ro" id="w-ro">a</span><span class="rd" id="w-read"></span><button class="spk" id="w-spk" title="Hear it">🔊</button></div>
+          <button class="btn" id="w-chart" style="display:none">☰ Show chart</button>
+          <div class="seg" id="w-mode"><button data-m="trace" class="on">Trace</button><button data-m="free">From memory</button></div>
+        </div>
+        <svg id="w-pad" class="pad" viewBox="0 0 109 109"></svg>
+        <div class="msg" id="w-msg"></div>
+        <div class="row" style="justify-content:center">
+          <button class="btn" id="w-watch">▶ Watch</button>
+          <button class="btn" id="w-undo">↶ Undo</button>
+          <button class="btn" id="w-clear">Clear</button>
+          <button class="btn" id="w-peek">👁 Peek</button>
+          <button class="btn red" id="w-check">Check</button>
+          <button class="btn pri" id="w-next">Next →</button>
+        </div>
+        <div class="legend" style="text-align:center;margin-top:6px"><label><input type="checkbox" id="w-palm" checked> Ignore finger when Apple Pencil is used</label></div>
+      </div>
+      <div class="picker">
+        <div class="ppick">
+          <div class="seg" id="w-script"><button data-s="hira" class="on">ひらがな</button><button data-s="kata">カタカナ</button><button data-s="kanji">漢字</button></div>
+        </div>
+        <div class="legend" style="margin:6px 4px 0"><span style="color:#e3b341">●</span> traced &nbsp; <span style="color:var(--green)">●</span> written from memory</div>
+        <div id="w-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- QUIZ -->
+  <section id="v-quiz" class="view">
+    <div id="q-setup">
+      <h2>Quiz</h2>
+      <div class="hint2">Pick a mode. Vocabulary modes use the words in your Words tab.</div>
+      <div class="modes" id="q-modes"></div>
+    </div>
+    <div id="q-run" class="card" style="display:none"></div>
+  </section>
+
+  <!-- PROGRESS -->
+  <section id="v-progress" class="view"><div id="pg"></div></section>
+
+  <!-- WORDS -->
+  <section id="v-words" class="view">
+    <div class="cols">
+      <div class="card">
+        <h2>Import words</h2>
+        <div class="hint2">Paste from Duolingo (unit word lists, or your own notes) or a spreadsheet. One word per line, in any order, e.g.<br>
+          <code>猫, ねこ, cat</code> &nbsp; <code>たべる - to eat</code> &nbsp; <code>水（みず）water</code></div>
+        <textarea id="imp" placeholder="猫, ねこ, cat&#10;食べる, たべる, to eat&#10;ありがとう - thank you"></textarea>
+        <div class="row">
+          <button class="btn pri" id="imp-go">Add words</button>
+          <label class="btn" style="cursor:pointer">Upload .csv / .txt<input type="file" id="imp-file" accept=".csv,.txt,.tsv,text/*" hidden></label>
+          <button class="btn" id="imp-starter">Add starter set</button>
+        </div>
+        <div class="note">Duolingo doesn't offer an official way to export your words, so Kaki works from what you paste in. Words are stored only on this iPad.</div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-top:0"><h2 style="margin-right:auto" id="wl-title">Your words</h2>
+          <button class="btn" id="wl-export">Export</button><button class="btn" id="wl-clear">Clear all</button></div>
+        <div class="wl" id="wl"></div>
+      </div>
+    </div>
+  </section>
+<footer style="max-width:1180px;margin:8px auto 40px;padding:0 22px;color:var(--mute);font-size:13px">Stroke-order data: <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel, <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>. Kanji meanings and readings: <a href="https://github.com/davidluzgouveia/kanji-data" target="_blank" rel="noopener">kanji-data</a> (derived from KANJIDIC, EDRDG licence). Kaki is not affiliated with Duolingo.</footer>
+</main>
+<script>window.KAKI_HTML=5</script>
+<script src="data/strokes.js?v=5"></script>
+<script src="data/kanji.js?v=5"></script>
+<script src="app.js?v=5"></script>
+</body>
+</html>
