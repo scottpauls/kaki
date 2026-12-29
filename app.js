@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const KAKI_JS = 10;
+const KAKI_JS = 12;
 if (window.KAKI_HTML !== KAKI_JS) {   // page and script are from different versions (stale cache): wipe caches and reload once
   if (!sessionStorage.getItem('kaki_reloaded')) {
     sessionStorage.setItem('kaki_reloaded', '1');
@@ -20,6 +20,7 @@ const store = { load(k, d) { try { return JSON.parse(localStorage.getItem('nh_' 
 let progress = store.load('progress', {});
 let vocab = store.load('vocab', []);
 let cfg = store.load('cfg', { script: 'hira', mode: 'trace', palm: true });
+if (!cfg.strict) { cfg.strict = 'forgiving'; store.save('cfg', cfg); }
 const saveP = () => store.save('progress', progress), saveV = () => store.save('vocab', vocab), saveC = () => store.save('cfg', cfg);
 
 /* ---------- kana tables ---------- */
@@ -95,11 +96,36 @@ function resample(pts, n = 32) {
   }
   return out;
 }
+/* matching strictness: t = tolerance multiplier, c = how much of a consistent offset to forgive,
+   rev = accept a stroke drawn in the opposite direction, order = require the standard stroke order when writing from memory */
+const STRICT = { strict: { t: .75, c: 0, sh: 11, rev: false, order: true }, normal: { t: 1, c: .3, sh: 11, rev: false, order: true }, forgiving: { t: 1.25, c: .5, sh: 10, rev: true, order: false } };
+const strictness = () => STRICT[cfg.strict] || STRICT.forgiving;
+function cmpStroke(u, ref, T, c, sh) {
+  const n = u.length; let ox = 0, oy = 0; for (let i = 0; i < n; i++) { ox += u[i][0] - ref[i][0]; oy += u[i][1] - ref[i][1]; }
+  const ax = ox / n * c, ay = oy / n * c, adj = p => [p[0] - ax, p[1] - ay]; let s = 0;
+  for (let i = 0; i < n; i++) s += dist(adj(u[i]), ref[i]);
+  const avg = s / n, st = dist(adj(u[0]), ref[0]), en = dist(adj(u[n - 1]), ref[n - 1]);
+  let shape = 0; for (let i = 0; i < n; i++) shape += dist([u[i][0] - ox / n, u[i][1] - oy / n], ref[i]);   // shape alone, ignoring where it was drawn
+  return { avg, ok: avg < 15 * T && st < 24 * T && en < 24 * T && shape / n < sh * T };
+}
 function matchStroke(user, ref, tol = 1) {
-  const u = resample(user); let s = 0; for (let i = 0; i < u.length; i++) s += dist(u[i], ref[i]);
-  const avg = s / u.length, st = dist(u[0], ref[0]), en = dist(u[u.length - 1], ref[ref.length - 1]);
-  const lr = pathLen(ref), lu = pathLen(user), lenOk = lr < 12 || (lu > lr * .45 && lu < lr * 2.3);
-  return { avg, ok: lenOk && avg < 15 * tol && st < 24 * tol && en < 24 * tol };
+  const S = strictness(), T = tol * S.t, lr = pathLen(ref), lu = pathLen(user);
+  const lenOk = lr < 12 || (lu > lr * .45 / Math.sqrt(S.t) && lu < lr * 2.3 * Math.sqrt(S.t));
+  const u = resample(user); let r = cmpStroke(u, ref, T, S.c, S.sh), reversed = false;
+  if (lenOk && !r.ok && S.rev) { const rr = cmpStroke(u.slice().reverse(), ref, T, S.c, S.sh); if (rr.ok) { r = rr; reversed = true; } }
+  return { avg: r.avg, ok: lenOk && r.ok, reversed };
+}
+/* match a character's drawn strokes (local coordinates) to its reference strokes; forgiving mode accepts any order */
+function assignStrokes(userPts, refs) {
+  const n = refs.length, used = new Set(), map = userPts.map(() => -1);
+  userPts.forEach((p, j) => {
+    if (j < n && !used.has(j) && matchStroke(p, refs[j], 1.2).ok) { used.add(j); map[j] = j; return; }
+    if (strictness().order) return;
+    let best = -1, bs = 1e9;
+    refs.forEach((r, k) => { if (used.has(k)) return; const m = matchStroke(p, r, 1.2); if (m.ok && m.avg < bs) { bs = m.avg; best = k; } });
+    if (best >= 0) { used.add(best); map[j] = best; }
+  });
+  return { map, matched: map.filter(x => x >= 0).length, inOrder: map.every((x, j) => x === j) };
 }
 const bbox = pts => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 }; };
 
@@ -171,7 +197,7 @@ class Pad {
     if (m.ok) {
       ink.remove(); el('path', { d: this.strokes[this.idx] }, this.gDone); this.idx++; this.misses = 0; this.gHint.innerHTML = ''; this.dot();
       if (this.idx >= n) { this.finished = true; this.cb.onDone && this.cb.onDone({ mode: 'trace', pass: true, perfect: this.perfect }); }
-      else this.cb.onMsg && this.cb.onMsg('');
+      else this.cb.onMsg && this.cb.onMsg(m.reversed ? 'Right shape — but that stroke normally goes the other way.' : '');
       return;
     }
     this.perfect = false; this.misses++; ink.classList.add('bad'); setTimeout(() => ink.remove(), 380);
@@ -189,15 +215,14 @@ class Pad {
     const refAll = this.ref.flat(), rb = bbox(refAll), ub = bbox(this.user.flatMap(u => u.pts));
     const s = Math.max(rb.w, rb.h) / Math.max(ub.w, ub.h, 8);
     const tf = ([x, y]) => [(x - (ub.x0 + ub.w / 2)) * s + rb.x0 + rb.w / 2, (y - (ub.y0 + ub.h / 2)) * s + rb.y0 + rb.h / 2];
-    let matched = 0; const n = this.ref.length;
-    this.user.forEach((u, i) => {
-      u.pts = u.pts.map(tf); renderInk(u.el, u.pts, u.pr);
-      const ok = i < n && matchStroke(u.pts, this.ref[i], 1.2).ok; u.el.classList.add(ok ? 'good' : 'bad'); if (ok) matched++;
-    });
+    const n = this.ref.length;
+    this.user.forEach(u => { u.pts = u.pts.map(tf); renderInk(u.el, u.pts, u.pr); });
+    const as = assignStrokes(this.user.map(u => u.pts), this.ref), matched = as.matched;
+    this.user.forEach((u, i) => u.el.classList.add(as.map[i] >= 0 ? 'good' : 'bad'));
     this.gRef.innerHTML = ''; this.strokes.forEach(d => el('path', { d }, this.gRef));
     this.finished = true;
     const pass = matched === n && this.user.length === n;
-    return { mode: 'free', pass, matched, n, u: this.user.length };
+    return { mode: 'free', pass, matched, n, u: this.user.length, orderWarn: pass && !as.inOrder };
   }
   async watch() {
     this.reset(); this.peek(false); const tk = this.token;
@@ -271,12 +296,13 @@ $('#w-peek').onclick = () => { wpad.peek(true); setTimeout(() => wpad.mode === '
 $('#w-check').onclick = () => {
   const r = wpad.check(); if (!r) { setMsg('Draw the character first.', 'no'); return; }
   markProgress(wCur.ch, r); renderList();
-  if (r.pass) setMsg('Great — all strokes match ✓', 'ok');
+  if (r.pass) setMsg(r.orderWarn ? 'All strokes match ✓ — the stroke order differs from the standard one, though.' : 'Great — all strokes match ✓', 'ok');
   else if (r.u !== r.n) setMsg(`This one has ${r.n} strokes; you drew ${r.u}. Green shows the reference.`, 'no');
   else setMsg(`${r.matched} of ${r.n} strokes matched (shape and order). Red ones need work.`, 'no');
 };
 $('#w-next').onclick = () => { const l = charList(cfg.script), i = l.findIndex(k => k.ch === wCur.ch); selectKana(l[(i + 1) % l.length]); };
 $('#w-spk').onclick = () => wCur && speak(wCur.say || wCur.ch);
+$('#w-strict').value = cfg.strict; $('#w-strict').onchange = e => { cfg.strict = e.target.value; saveC(); setMsg('Matching set to ' + cfg.strict + '.'); };
 $('#w-palm').checked = cfg.palm; $('#w-palm').onchange = e => { cfg.palm = e.target.checked; saveC(); };
 
 /* ---------- romaji <-> kana ---------- */
@@ -580,15 +606,16 @@ function startQuiz(m) {
     qs = picks.map(w => m.write ? { kind: 'write', w, big: w.en, sub: KANJI.test(w.jp) ? w.jp : '', speak: w.rd } : qVocab(w, m.id === 'vj2e'));
   }
   if (!qs.length) { flash('Nothing to practice yet.'); return; }
-  Q = { m, qs, i: 0, score: 0 }; $('#q-setup').style.display = 'none'; $('#q-run').style.display = ''; nextQ();
+  Q = { m, qs, i: 0, score: 0, skips: 0 }; $('#q-setup').style.display = 'none'; $('#q-run').style.display = ''; nextQ();
 }
 
-function qHead() { return `<div class="qhead"><button class="btn" id="q-quit">✕</button><div class="bar"><i style="width:${Q.i / Q.qs.length * 100}%"></i></div><b>${Q.i + 1}/${Q.qs.length}</b></div>`; }
+function qHead() { return `<div class="qhead"><button class="btn" id="q-quit">✕</button><div class="bar"><i style="width:${Q.i / Q.qs.length * 100}%"></i></div><b>${Q.i + 1}/${Q.qs.length}</b><button class="btn" id="q-skip" title="Skip this question — it won’t count either way">Skip ⏭</button></div>`; }
+const hideSkip = () => { const s = $('#q-skip'); if (s) s.style.display = 'none'; };
 function nextQ() {
   const run = $('#q-run');
   if (Q.i >= Q.qs.length) {
-    const pct = Math.round(Q.score / Q.qs.length * 100);
-    run.innerHTML = `<div class="result"><div class="n">${Q.score}/${Q.qs.length}</div><div style="font-size:20px;margin:6px 0 20px">${pct >= 90 ? 'Excellent! すごい！' : pct >= 60 ? 'Good progress — keep going.' : 'Keep practicing — it sticks with repetition.'}</div><div class="row" style="justify-content:center"><button class="btn pri" id="q-again">Again</button><button class="btn" id="q-menu">Menu</button></div></div>`;
+    const answered = Q.qs.length - (Q.skips || 0), pct = answered ? Math.round(Q.score / answered * 100) : 0;
+    run.innerHTML = `<div class="result"><div class="n">${Q.score}/${answered}</div><div style="font-size:20px;margin:6px 0 20px">${!answered ? 'You skipped everything — nothing was counted.' : pct >= 90 ? 'Excellent! すごい！' : pct >= 60 ? 'Good progress — keep going.' : 'Keep practicing — it sticks with repetition.'}${Q.skips ? `<div style="font-size:15px;color:var(--mute);margin-top:6px">${Q.skips} skipped (not counted)</div>` : ''}</div><div class="row" style="justify-content:center"><button class="btn pri" id="q-again">Again</button><button class="btn" id="q-menu">Menu</button></div></div>`;
     $('#q-again').onclick = () => startQuiz(Q.m); $('#q-menu').onclick = quizSetup; return;
   }
   const q = Q.qs[Q.i]; q.done = false;
@@ -609,6 +636,7 @@ function nextQ() {
     if (dict) playSeq(q);
   }
   $('#q-quit').onclick = () => { if (Q) Q.qs.forEach(x => x.tok = -1); quizSetup(); };
+  $('#q-skip').onclick = () => { q.tok = -1; try { speechSynthesis.cancel(); } catch {} Q.skips++; Q.i++; nextQ(); };
   const sp = $('#q-spk'); if (sp) sp.onclick = () => q.speakSeq ? playSeq(q) : speak(q.speak);
 }
 async function playSeq(q) {
@@ -675,7 +703,7 @@ function speechFeedback(q, ev) {
   if (!ev.cand) lines.unshift('I couldn’t make out any kana in that.');
   return [...lines, ...tips];
 }
-window.KAKI_TEST = { parseVocab: (...a) => parseVocab(...a), romajiToKana: (...a) => romajiToKana(...a), kanaToRomaji: (...a) => kanaToRomaji(...a), sameSound: (...a) => sameSound(...a), evaluateSpeech, kanaCandidates, tipFor, speechFeedback, alignKana };
+window.KAKI_TEST = { STRICT, matchStroke: (...a) => matchStroke(...a), setStrict: s => { cfg.strict = s; }, sampleRef: (...a) => sampleRef(...a), resample: (...a) => resample(...a), parseVocab: (...a) => parseVocab(...a), romajiToKana: (...a) => romajiToKana(...a), kanaToRomaji: (...a) => kanaToRomaji(...a), sameSound: (...a) => sameSound(...a), evaluateSpeech, kanaCandidates, tipFor, speechFeedback, alignKana };
 /* spoken correction: say the right sequence (mistakes repeated slowly), then contrast each confusion: what you said, then the right sound */
 async function correctSeq(q, wrong, subs = []) {
   const tok = q.tok = (q.tok > 0 ? q.tok : 0) + 1, live = () => q.tok === tok && Q && Q.qs[Q.i] === q;
@@ -702,7 +730,7 @@ function renderSay(q, head) {
   const setFb = (t, c) => { fb.textContent = t; fb.style.color = c || 'var(--mute)'; };
   const adv = () => { if (!q.rec) { q.rec = true; record(q, q.result); } Q.i++; nextQ(); };
   const finish = (ok, auto) => {
-    q.done = true; q.result = ok; mic.style.display = 'none'; sok.style.display = sno.style.display = 'none';
+    q.done = true; hideSkip(); q.result = ok; mic.style.display = 'none'; sok.style.display = sno.style.display = 'none';
     $('#q-spk').style.display = ''; nx.style.visibility = 'visible'; nx.onclick = adv;
     if (!ok) ovr.style.display = ''; if (ok && auto) setTimeout(() => { if (Q && Q.qs[Q.i] === q && nx.isConnected && !q.rec) adv(); }, 1300);
   };
@@ -745,7 +773,7 @@ function renderSay(q, head) {
   }
 }
 function answer(q, o, btn, box) {
-  if (q.done) return; q.done = true; const ok = o.ok; $$('.opt', box).forEach((b, i) => { if (q.opts[i].ok) b.classList.add('right'); });
+  if (q.done) return; q.done = true; hideSkip(); const ok = o.ok; $$('.opt', box).forEach((b, i) => { if (q.opts[i].ok) b.classList.add('right'); });
   if (!ok) btn.classList.add('wrong'); const fb = $('#q-fb');
   fb.textContent = ok ? 'Correct!' : 'Not quite' + (q.info ? ' — ' + q.info : q.w ?` — ${q.w.jp}${q.w.rd && q.w.rd !== q.w.jp ? ' (' + q.w.rd + ')' : ''} = ${q.w.en}` : ''); fb.style.color = ok ? 'var(--green)' : 'var(--red)';
   record(q, ok); const nx = $('#q-next'); nx.style.visibility = 'visible'; nx.onclick = () => { Q.i++; nextQ(); }; nx.focus();
@@ -772,9 +800,10 @@ function writeStep(q) {
   $('#q-check').style.display = ''; $('#q-cont').style.display = 'none';
   $('#q-check').onclick = () => {
     const r = qpad.check(); if (!r) { msg.textContent = 'Write something first.'; msg.className = 'msg no'; return; }
+    hideSkip();
     q.res = r.results.map(x => x.pass); q.misses = q.res.filter(x => !x).length;
     msg.className = 'msg ' + (r.pass ? 'ok' : 'no');
-    msg.textContent = r.pass ? 'All correct ✓' : r.results.map(x => x.pass ? `${x.ch} ✓` : `${x.ch} ✗ ${x.u !== x.n ? `(${x.n} strokes needed, you drew ${x.u})` : `(${x.matched}/${x.n} strokes)`}`).join('   ') + '  — green shows the correct shapes.';
+    msg.textContent = r.pass ? (r.results.some(x => x.orderWarn) ? 'All correct ✓ — stroke order differs on ' + r.results.filter(x => x.orderWarn).map(x => x.ch).join(' ') : 'All correct ✓') : r.results.map(x => x.pass ? `${x.ch} ✓` : `${x.ch} ✗ ${x.u !== x.n ? `(${x.n} strokes needed, you drew ${x.u})` : `(${x.matched}/${x.n} strokes)`}`).join('   ') + '  — green shows the correct shapes.';
     $('#q-built').textContent = chars.join('');
     $('#q-check').style.display = 'none'; const c = $('#q-cont'); c.style.display = '';
     c.onclick = () => { record(q, q.misses === 0 && !q.hinted); Q.i++; nextQ(); };
@@ -800,18 +829,17 @@ class SeqPad {
     for (const u of this.user) { const cx = u.pts.reduce((s, p) => s + p[0], 0) / u.pts.length; cells[Math.max(0, Math.min(n - 1, Math.floor((cx + 4) / this.step)))].push(u); }
     const results = []; this.gRef.innerHTML = '';
     cells.forEach((us, i) => {
-      const ox = i * this.step, ref = this.refs[i], nS = ref.length; let matched = 0;
+      const ox = i * this.step, ref = this.refs[i], nS = ref.length; let matched = 0, orderWarn = false;
       if (us.length) {
         const rb = bbox(ref.flat()), ub = bbox(us.flatMap(u => u.pts.map(p => [p[0] - ox, p[1]])));
         const s = Math.max(rb.w, rb.h) / Math.max(ub.w, ub.h, 8);
         const tf = ([x, y]) => [(x - ox - (ub.x0 + ub.w / 2)) * s + rb.x0 + rb.w / 2 + ox, (y - (ub.y0 + ub.h / 2)) * s + rb.y0 + rb.h / 2];
-        us.forEach((u, j) => {
-          u.pts = u.pts.map(tf); renderInk(u.el, u.pts, u.pr);
-          const ok = j < nS && matchStroke(u.pts.map(p => [p[0] - ox, p[1]]), ref[j], 1.2).ok; u.el.classList.add(ok ? 'good' : 'bad'); if (ok) matched++;
-        });
+        us.forEach(u => { u.pts = u.pts.map(tf); renderInk(u.el, u.pts, u.pr); });
+        const as = assignStrokes(us.map(u => u.pts.map(p => [p[0] - ox, p[1]])), ref); matched = as.matched; orderWarn = matched === nS && us.length === nS && !as.inOrder;
+        us.forEach((u, j) => u.el.classList.add(as.map[j] >= 0 ? 'good' : 'bad'));
       }
       const g = el('g', { transform: `translate(${ox} 0)` }, this.gRef); this.strokes[i].forEach(d => el('path', { d }, g));
-      results.push({ ch: this.chars[i], pass: matched === nS && us.length === nS, matched, n: nS, u: us.length });
+      results.push({ ch: this.chars[i], pass: matched === nS && us.length === nS, matched, n: nS, u: us.length, orderWarn });
     });
     this.finished = true; return { results, pass: results.every(r => r.pass) };
   }
