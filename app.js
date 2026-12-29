@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const KAKI_JS = 7;
+const KAKI_JS = 8;
 if (window.KAKI_HTML !== KAKI_JS) {   // page and script are from different versions (stale cache): wipe caches and reload once
   if (!sessionStorage.getItem('kaki_reloaded')) {
     sessionStorage.setItem('kaki_reloaded', '1');
@@ -405,15 +405,43 @@ const STARTER = `こんにちは, こんにちは, hello
 くるま, くるま, car
 さかな, さかな, fish
 ほし, ほし, star`;
+let editingId = null;
 function renderWords() {
   $('#wl-title').textContent = `Your words (${vocab.length})`;
   const box = $('#wl'); box.innerHTML = '';
   if (!vocab.length) { box.innerHTML = '<div style="padding:22px;color:var(--mute)">No words yet — paste some on the left, or add the starter set.</div>'; return; }
   for (const w of vocab) {
-    const r = document.createElement('div'); r.className = 'wrow';
-    r.innerHTML = `<div class="jp"></div><div class="jp" style="font-size:16px;color:var(--mute)"></div><div></div><div class="pill">lvl ${w.box}</div><button class="x" title="Remove">×</button>`;
-    r.children[0].textContent = w.jp; r.children[1].textContent = w.rd && w.rd !== w.jp ? w.rd : ''; const rmj = romajiOf(w); if (rmj) { const sm = document.createElement('small'); sm.style.cssText = 'display:block;font-family:inherit'; sm.textContent = rmj; r.children[1].appendChild(sm); } r.children[2].textContent = w.en;
-    r.children[4].onclick = () => { vocab = vocab.filter(v => v.id !== w.id); saveV(); renderWords(); }; box.appendChild(r);
+    const r = document.createElement('div');
+    if (w.id === editingId) {
+      r.className = 'wedit';
+      r.innerHTML = `<label>Word<input class="e-jp" autocapitalize="off" autocomplete="off"></label><label>Reading (kana)<input class="e-rd" autocapitalize="off" autocomplete="off"></label><label>Romaji<input class="e-rom" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></label><label>Meaning<input class="e-en" autocomplete="off"></label>
+        <div class="row" style="grid-column:1/-1;margin:2px 0 0"><button class="btn pri e-save">Save</button><button class="btn e-cancel">Cancel</button><button class="btn e-del" style="margin-left:auto">Delete word</button></div><div class="e-msg" style="grid-column:1/-1"></div>`;
+      const q = s => r.querySelector(s);
+      q('.e-jp').value = w.jp; q('.e-rd').value = w.rd || ''; q('.e-rom').value = w.rom || ''; q('.e-en').value = w.en;
+      const bad = t => { q('.e-msg').textContent = t; };
+      q('.e-cancel').onclick = () => { editingId = null; renderWords(); };
+      q('.e-del').onclick = () => { if (confirm(`Delete “${w.jp}”?`)) { vocab = vocab.filter(v => v.id !== w.id); saveV(); editingId = null; renderWords(); } };
+      q('.e-save').onclick = () => {
+        const jp = q('.e-jp').value.trim(), rom = q('.e-rom').value.trim(), en = q('.e-en').value.trim();
+        let rd = q('.e-rd').value.replace(/\s+/g, '');
+        if (!jp || !en) return bad('A word and a meaning are required.');
+        if (!rd && kanaOnly(jp)) rd = jp;
+        if (!rd && rom) rd = romajiToKana(rom) || '';
+        if (rd && !kanaOnly(rd)) return bad('The reading must be in kana. Leave it blank to fill it in from the romaji.');
+        if (rom && !romajiToKana(rom)) return bad('That romaji isn’t valid — use letters like “neko” or “ohayō”.');
+        if (rom && rd && !sameSound(romajiToKana(rom), rd) && !confirm('The romaji doesn’t match the kana reading. Save anyway?')) return;
+        Object.assign(w, { jp, rd, rom, en }); saveV(); editingId = null; renderWords(); flash('Saved.');
+      };
+      box.appendChild(r); setTimeout(() => q('.e-en').focus(), 0); continue;
+    }
+    r.className = 'wrow tap'; r.title = 'Tap to edit';
+    r.innerHTML = `<div class="jp"></div><div class="jp" style="font-size:16px;color:var(--mute)"></div><div></div><div class="pill">lvl ${w.box}</div><button class="x" title="Edit">✎</button><button class="x" title="Remove">×</button>`;
+    r.children[0].textContent = w.jp; r.children[1].textContent = w.rd && w.rd !== w.jp ? w.rd : '';
+    const rmj = romajiOf(w); if (rmj) { const sm = document.createElement('small'); sm.style.cssText = 'display:block;font-family:inherit'; sm.textContent = rmj; r.children[1].appendChild(sm); }
+    r.children[2].textContent = w.en;
+    r.onclick = () => { editingId = w.id; renderWords(); };
+    r.children[5].onclick = e => { e.stopPropagation(); if (confirm(`Remove “${w.jp}”?`)) { vocab = vocab.filter(v => v.id !== w.id); saveV(); renderWords(); } };
+    box.appendChild(r);
   }
 }
 $('#imp-go').onclick = () => { const t = $('#imp').value, p = parseVocab(t), n = addWords(p); $('#imp').value = ''; renderWords(); flash(`Added ${n} word${n === 1 ? '' : 's'}${p.length < t.split('\n').filter(x => x.trim()).length ? ' (some lines were skipped — each needs Japanese + English)' : ''}.`); };
