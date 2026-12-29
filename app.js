@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const KAKI_JS = 5;
+const KAKI_JS = 6;
 if (window.KAKI_HTML !== KAKI_JS) {   // page and script are from different versions (stale cache): wipe caches and reload once
   if (!sessionStorage.getItem('kaki_reloaded')) {
     sessionStorage.setItem('kaki_reloaded', '1');
@@ -61,12 +61,12 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const standalone = !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
 const listen = (status = () => {}) => new Promise((resolve, reject) => {
   try { speechSynthesis.cancel(); } catch {}
-  const r = new SR(); r.lang = 'ja-JP'; r.maxAlternatives = 6; r.interimResults = false; r.continuous = false;
+  const r = new (window.KAKI_FAKE_SR || SR)(); r.lang = 'ja-JP'; r.maxAlternatives = 6; r.interimResults = false; r.continuous = false;
   let done = false, audio = false, speech = false;
   const fin = (fn, v) => { if (!done) { done = true; clearTimeout(t); fn(v); } };
   r.onaudiostart = () => { audio = true; status('Mic is on — speak now.'); };
   r.onspeechstart = () => { speech = true; status('Hearing you…'); };
-  r.onresult = e => fin(resolve, [...e.results[0]].map(a => a.transcript));
+  r.onresult = e => { const a = [...e.results[0]], arr = a.map(x => x.transcript); arr.conf = a.map(x => x.confidence); fin(resolve, arr); };
   r.onnomatch = () => fin(reject, 'no-match');
   r.onend = () => fin(reject, !audio ? 'no-audio' : !speech ? 'no-speech' : 'no-match');
   r.onerror = e => fin(reject, e.error || 'error');
@@ -497,20 +497,77 @@ async function playSeq(q) {
   const tok = q.tok = (q.tok > 0 ? q.tok : 0) + 1;
   for (const k of q.speakSeq) { if (q.tok !== tok || !Q || Q.qs[Q.i] !== q) return; await speak(k.ch); await sleep(350); }
 }
-/* spoken correction: say the right sequence, repeating each mistaken character slowly */
-async function correctSeq(q, wrong) {
-  const tok = q.tok = (q.tok > 0 ? q.tok : 0) + 1;
+/* ---------- pronunciation analysis ---------- */
+const HRO = Object.fromEntries(kanaList('hira').map(k => [k.ch, k.ro]));
+const roma = c => HRO[toHira(c)] || c;
+/* Recognizers often return kanji or words instead of kana. Expand a transcript into possible kana readings
+   (imported words first, then JLPT N5/N4 kanji readings) so a correct pronunciation isn't marked wrong. */
+function kanaCandidates(text) {
+  text = text.normalize('NFKC');
+  const words = vocab.filter(w => w.rd && w.jp !== w.rd).sort((a, b) => b.jp.length - a.jp.length);
+  let cands = [''], i = 0;
+  while (i < text.length) {
+    let opts = null;
+    for (const w of words) if (text.startsWith(w.jp, i)) { opts = [w.rd]; i += w.jp.length; break; }
+    if (!opts) { const ch = text[i++], k = KD.find(x => x.ch === ch); opts = k ? [...new Set([...k.kun, ...k.on])].slice(0, 6) : [ch]; }
+    const next = []; for (const c of cands) for (const o of opts) { if (next.length < 60) next.push(c + o); } cands = next;
+  }
+  return [...new Set(cands.map(toHira))];
+}
+/* edit-distance alignment of heard kana H against target kana T: per target position -> ok / sub (what was heard) / del */
+function alignKana(H, T) {
+  const n = H.length, m = T.length, d = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
+  for (let i = 0; i <= n; i++) d[i][0] = i; for (let j = 0; j <= m; j++) d[0][j] = j;
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (H[i - 1] === T[j - 1] ? 0 : 1));
+  const res = Array(m); let i = n, j = m, ins = 0;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + (H[i - 1] === T[j - 1] ? 0 : 1)) { res[j - 1] = H[i - 1] === T[j - 1] ? { st: 'ok' } : { st: 'sub', h: H[i - 1] }; i--; j--; }
+    else if (j > 0 && d[i][j] === d[i][j - 1] + 1) { res[j - 1] = { st: 'del' }; j--; }
+    else { ins++; i--; }
+  }
+  return { res, ins, dist: d[n][m] };
+}
+function evaluateSpeech(q, alts) {
+  const T = [...toHira(q.text)]; let best = null;
+  alts.forEach((a, ai) => { for (const cand of kanaCandidates(a)) {
+    const al = alignKana([...cand], T), score = al.dist + ai * .01;
+    if (!best || score < best.score) best = { ...al, score, said: a, cand, conf: alts.conf ? alts.conf[ai] : null };
+  } });
+  if (!best) best = { ...alignKana([], T), score: T.length, said: alts[0] || '', cand: '', conf: null };
+  best.exact = best.dist === 0 || (best.res.every(r => r.st === 'ok') && best.ins <= 2); /* tolerate a trailing particle like です */ return best;
+}
+const VOICE_PAIRS = [['k', 'g'], ['s', 'z'], ['sh', 'j'], ['t', 'd'], ['ch', 'j'], ['h', 'b'], ['h', 'p'], ['b', 'p'], ['ts', 'z'], ['f', 'b'], ['f', 'p'], ['h', 'f']];
+function tipFor(rt, rh) {
+  const cons = r => r.replace(/[aiueo]$/, ''), vow = r => (r.match(/[aiueo]$/) || [''])[0], ct = cons(rt), ch = cons(rh);
+  if ((rt === 'shi' && rh === 'su') || (rt === 'su' && rh === 'shi')) return 'し is “shi” (lips spread, like “she”); す is “su” (relaxed lips, short “oo”).';
+  if ((rt === 'chi' && rh === 'tsu') || (rt === 'tsu' && rh === 'chi')) return 'ち is “chi”; つ starts with a “ts” sound, like the end of “cats”.';
+  if (ct === ch && vow(rt) !== vow(rh)) return 'Same consonant, different vowel. Keep vowels short and pure: a “ah”, i “ee”, u “oo” (lips relaxed), e “eh”, o “oh”.';
+  if (VOICE_PAIRS.some(([a, b]) => (ct === a && ch === b) || (ct === b && ch === a))) return 'Voicing: が・ざ・だ・ば make your throat vibrate (touch your throat to feel it); か・さ・た・は don’t. ぱ is an unvoiced puff of air.';
+  if (ct === 'r' || ch === 'r') return 'ら行 is one quick tap of the tongue tip behind the upper teeth, between English “r”, “l” and “d”.';
+  return '';
+}
+function speechFeedback(q, ev) {
+  const lines = [], tips = new Set();
+  ev.res.forEach((r, i) => {
+    const t = q.seq[i]; if (r.st === 'ok') return;
+    if (r.st === 'sub') { lines.push(`${t.ch} (${t.ro}) sounded like ${r.h} (${roma(r.h)}).`); { const tp = tipFor(t.ro, roma(r.h)); if (tp) tips.add(tp); } }
+    else lines.push(`${t.ch} (${t.ro}) was missing.`);
+  });
+  if (ev.ins) lines.push(`${ev.ins} extra sound${ev.ins > 1 ? 's' : ''} — say only the ${q.seq.length} characters.`);
+  if (!ev.cand) lines.unshift('I couldn’t make out any kana in that.');
+  return [...lines, ...tips];
+}
+window.KAKI_TEST = { evaluateSpeech, kanaCandidates, tipFor, speechFeedback, alignKana };
+/* spoken correction: say the right sequence (mistakes repeated slowly), then contrast each confusion: what you said, then the right sound */
+async function correctSeq(q, wrong, subs = []) {
+  const tok = q.tok = (q.tok > 0 ? q.tok : 0) + 1, live = () => q.tok === tok && Q && Q.qs[Q.i] === q;
   for (let i = 0; i < q.seq.length; i++) {
-    if (q.tok !== tok || !Q || Q.qs[Q.i] !== q) return;
+    if (!live()) return;
     await speak(q.seq[i].ch); await sleep(250);
     if (wrong.includes(i)) { await speak(q.seq[i].ch, .55); await sleep(250); }
     await sleep(250);
   }
-}
-/* which positions were mispronounced? Only possible when the heard text is kana of the same length. */
-function wrongPositions(q, heard) {
-  const h = [...toHira(heard)], t = [...toHira(q.text)];
-  return h.length === t.length ? t.map((c, i) => c === h[i] ? -1 : i).filter(i => i >= 0) : t.map((_, i) => i);
+  for (const [i, h] of subs) { if (!live()) return; await sleep(300); await speak(h); await sleep(350); await speak(q.seq[i].ch); await sleep(300); }
 }
 function markWrong(wrong) { const d = $('#q-run .q'); if (d) d.innerHTML = [...d.textContent.replace(/\s/g, '')].map((c, i) => wrong.length && wrong.length < d.textContent.replace(/\s/g, '').length && wrong.includes(i) ? `<span style="color:var(--red)">${c}</span>` : c).join(' '); }
 /* "say the sequence": listen with speech recognition, or self-check where unavailable */
@@ -523,6 +580,7 @@ function renderSay(q, head) {
     <div class="row" style="justify-content:center"><button class="btn" id="q-ovr" style="display:none">I said it right — count it</button><button class="btn" id="q-self-ok" style="display:none">✓ I said it right</button><button class="btn" id="q-self-no" style="display:none">✗ I missed it</button></div>
     <div class="row" style="justify-content:center"><button class="spk" id="q-spk" style="display:none" title="Hear it">🔊</button><button class="btn pri" id="q-next" style="visibility:hidden">Next →</button></div>`;
   const mic = $('#q-mic'), fb = $('#q-fb'), nx = $('#q-next'), ovr = $('#q-ovr'), sok = $('#q-self-ok'), sno = $('#q-self-no');
+  fb.style.whiteSpace = 'pre-line'; fb.style.lineHeight = '1.5';
   const setFb = (t, c) => { fb.textContent = t; fb.style.color = c || 'var(--mute)'; };
   const adv = () => { if (!q.rec) { q.rec = true; record(q, q.result); } Q.i++; nextQ(); };
   const finish = (ok, auto) => {
@@ -530,7 +588,7 @@ function renderSay(q, head) {
     $('#q-spk').style.display = ''; nx.style.visibility = 'visible'; nx.onclick = adv;
     if (!ok) ovr.style.display = ''; if (ok && auto) setTimeout(() => { if (Q && Q.qs[Q.i] === q && nx.isConnected && !q.rec) adv(); }, 1300);
   };
-  ovr.onclick = () => { q.result = true; ovr.style.display = 'none'; setFb('Counted as correct ✓', 'var(--green)'); };
+  ovr.onclick = () => { q.result = true; q.res = null; ovr.style.display = 'none'; setFb('Counted as correct ✓', 'var(--green)'); };
   const selfCheck = () => {
     selfMode = true; mic.style.display = 'none'; setFb(`${ro}  — say it, then tap how you did`); playSeq(q);
     sok.style.display = sno.style.display = ''; sok.onclick = () => { setFb('Nice ✓', 'var(--green)'); finish(true, true); }; sno.onclick = () => { setFb(`It was: ${ro}`, 'var(--red)'); finish(false); };
@@ -552,13 +610,18 @@ function renderSay(q, head) {
       }
       mic.disabled = false;
       if (!alts.length) { mic.textContent = '🎤 Try again'; setFb('I didn’t catch anything — tap and try again.', 'var(--red)'); return; }
-      q.tries++; const target = toHira(q.text);
-      if (alts.some(a => toHira(a) === target)) { setFb(`Heard “${alts[0]}” — correct!`, 'var(--green)'); finish(true, true); return; }
-      const heard = alts[0], wrong = wrongPositions(q, heard); markWrong(wrong);
-      if (q.tries >= 2) { setFb(`Heard “${heard}”. It was ${q.text} (${ro}).`, 'var(--red)'); finish(false); correctSeq(q, wrong); }
+      q.tries++;
+      const ev = evaluateSpeech(q, alts);
+      if (ev.exact) { q.res = q.seq.map(() => true); setFb(`Heard “${alts[0]}” — correct!`, 'var(--green)'); finish(true, true); return; }
+      q.res = ev.res.map(r => r.st === 'ok');
+      const wrong = ev.res.map((r, i) => r.st === 'ok' ? -1 : i).filter(i => i >= 0), subs = ev.res.map((r, i) => r.st === 'sub' ? [i, r.h] : null).filter(Boolean);
+      markWrong(wrong);
+      const low = ev.conf != null && ev.conf < .4, said = toHira(ev.said);
+      const body = `Heard “${ev.said}”${ev.cand && ev.cand !== said ? ` (read as ${ev.cand})` : ''}.\n` + speechFeedback(q, ev).join('\n') + (low ? '\n(The recognizer wasn’t very sure — if you said it right, use the override button.)' : '');
+      if (q.tries >= 2) { setFb(body + `\nIt was ${q.text} (${ro}).`, 'var(--red)'); finish(false); correctSeq(q, wrong, subs); }
       else {
-        mic.disabled = true; setFb(`Heard “${heard}” — not quite. Listen to the right sound…`, 'var(--red)');
-        await correctSeq(q, wrong); mic.disabled = false; mic.textContent = '🎤 Try once more'; setFb(`Heard “${heard}” — now try once more.`, 'var(--red)');
+        mic.disabled = true; setFb(body + '\nListen to the right sound…', 'var(--red)');
+        await correctSeq(q, wrong, subs); mic.disabled = false; mic.textContent = '🎤 Try once more'; setFb(body + '\nNow try once more.', 'var(--red)');
       }
     };
   }
@@ -576,7 +639,7 @@ function record(q, ok) {
   if (q.kj) { const k = 'qkanji' + q.kj.ch, p = progress[k] || (progress[k] = { ok: 0, bad: 0 }); ok ? p.ok++ : p.bad++; saveP(); srsGrade(idKanji(q.kj.ch), ok); }
   if (q.w) { const w = vocab.find(v => v.id === q.w.id); if (w) { w.box = Math.max(0, Math.min(5, w.box + (ok ? 1 : -1))); w.seen++; saveV(); srsGrade(idWord(w), ok); } }
   if (q.seq) {
-    q.seq.forEach((c, i) => { const good = q.kind === 'dictate' ? !!(q.res && q.res[i]) : ok, kk = 'q' + q.script + c.ch, p = progress[kk] || (progress[kk] = { ok: 0, bad: 0 }); good ? p.ok++ : p.bad++; srsGrade(idKana(q.script, c.ch), good); });
+    q.seq.forEach((c, i) => { const good = q.res ? !!q.res[i] : ok, kk = 'q' + q.script + c.ch, p = progress[kk] || (progress[kk] = { ok: 0, bad: 0 }); good ? p.ok++ : p.bad++; srsGrade(idKana(q.script, c.ch), good); });
     saveP();
   }
 }

@@ -1,4 +1,4 @@
-const V='kaki-v5',FILES=['./','index.html','app.js?v=5','data/strokes.js?v=5','data/kanji.js?v=5','manifest.webmanifest','icon.svg','icon-180.png','icon-512.png'];
+const V='kaki-v6',FILES=['./','index.html','app.js?v=6','data/strokes.js?v=6','data/kanji.js?v=6','manifest.webmanifest','icon.svg','icon-180.png','icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))));self.clients.claim();});
 // network first, bypassing the browser HTTP cache so the page and scripts can never be a mix of versions; cache only for offline
