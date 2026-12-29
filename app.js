@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const KAKI_JS = 8;
+const KAKI_JS = 9;
 if (window.KAKI_HTML !== KAKI_JS) {   // page and script are from different versions (stale cache): wipe caches and reload once
   if (!sessionStorage.getItem('kaki_reloaded')) {
     sessionStorage.setItem('kaki_reloaded', '1');
@@ -406,6 +406,7 @@ const STARTER = `こんにちは, こんにちは, hello
 さかな, さかな, fish
 ほし, ほし, star`;
 let editingId = null;
+const WORD_LVL = ['New', 'Learning', 'Familiar', 'Mastered'];
 function renderWords() {
   $('#wl-title').textContent = `Your words (${vocab.length})`;
   const box = $('#wl'); box.innerHTML = '';
@@ -414,10 +415,10 @@ function renderWords() {
     const r = document.createElement('div');
     if (w.id === editingId) {
       r.className = 'wedit';
-      r.innerHTML = `<label>Word<input class="e-jp" autocapitalize="off" autocomplete="off"></label><label>Reading (kana)<input class="e-rd" autocapitalize="off" autocomplete="off"></label><label>Romaji<input class="e-rom" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></label><label>Meaning<input class="e-en" autocomplete="off"></label>
+      r.innerHTML = `<label>Word<input class="e-jp" autocapitalize="off" autocomplete="off"></label><label>Reading (kana)<input class="e-rd" autocapitalize="off" autocomplete="off"></label><label>Romaji<input class="e-rom" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></label><label>Meaning<input class="e-en" autocomplete="off"></label><label>Level<select class="e-lvl">${WORD_LVL.map((s, i) => `<option value="${i}">${s}${i === 0 ? ' (not started)' : ''}</option>`).join('')}</select></label>
         <div class="row" style="grid-column:1/-1;margin:2px 0 0"><button class="btn pri e-save">Save</button><button class="btn e-cancel">Cancel</button><button class="btn e-del" style="margin-left:auto">Delete word</button></div><div class="e-msg" style="grid-column:1/-1"></div>`;
       const q = s => r.querySelector(s);
-      q('.e-jp').value = w.jp; q('.e-rd').value = w.rd || ''; q('.e-rom').value = w.rom || ''; q('.e-en').value = w.en;
+      q('.e-jp').value = w.jp; q('.e-rd').value = w.rd || ''; q('.e-rom').value = w.rom || ''; q('.e-en').value = w.en; q('.e-lvl').value = stage(idWord(w));
       const bad = t => { q('.e-msg').textContent = t; };
       q('.e-cancel').onclick = () => { editingId = null; renderWords(); };
       q('.e-del').onclick = () => { if (confirm(`Delete “${w.jp}”?`)) { vocab = vocab.filter(v => v.id !== w.id); saveV(); editingId = null; renderWords(); } };
@@ -430,12 +431,12 @@ function renderWords() {
         if (rd && !kanaOnly(rd)) return bad('The reading must be in kana. Leave it blank to fill it in from the romaji.');
         if (rom && !romajiToKana(rom)) return bad('That romaji isn’t valid — use letters like “neko” or “ohayō”.');
         if (rom && rd && !sameSound(romajiToKana(rom), rd) && !confirm('The romaji doesn’t match the kana reading. Save anyway?')) return;
-        Object.assign(w, { jp, rd, rom, en }); saveV(); editingId = null; renderWords(); flash('Saved.');
+        Object.assign(w, { jp, rd, rom, en }); saveV(); const nl = +q('.e-lvl').value; if (nl !== stage(idWord(w))) setWordStage(w, nl); editingId = null; renderWords(); flash('Saved.');
       };
       box.appendChild(r); setTimeout(() => q('.e-en').focus(), 0); continue;
     }
     r.className = 'wrow tap'; r.title = 'Tap to edit';
-    r.innerHTML = `<div class="jp"></div><div class="jp" style="font-size:16px;color:var(--mute)"></div><div></div><div class="pill">lvl ${w.box}</div><button class="x" title="Edit">✎</button><button class="x" title="Remove">×</button>`;
+    r.innerHTML = `<div class="jp"></div><div class="jp" style="font-size:16px;color:var(--mute)"></div><div></div><div class="pill">${WORD_LVL[stage(idWord(w))]}</div><button class="x" title="Edit">✎</button><button class="x" title="Remove">×</button>`;
     r.children[0].textContent = w.jp; r.children[1].textContent = w.rd && w.rd !== w.jp ? w.rd : '';
     const rmj = romajiOf(w); if (rmj) { const sm = document.createElement('small'); sm.style.cssText = 'display:block;font-family:inherit'; sm.textContent = rmj; r.children[1].appendChild(sm); }
     r.children[2].textContent = w.en;
@@ -448,6 +449,7 @@ $('#imp-go').onclick = () => { const t = $('#imp').value, p = parseVocab(t), n =
 $('#imp-starter').onclick = () => { const n = addWords(parseVocab(STARTER)); renderWords(); flash(`Added ${n} starter words.`); };
 $('#imp-file').onchange = async e => { const f = e.target.files[0]; if (!f) return; const n = addWords(parseVocab(await f.text())); e.target.value = ''; renderWords(); flash(`Imported ${n} words from ${f.name}.`); };
 $('#wl-export').onclick = () => { const t = vocab.map(w => [w.jp, w.rd, romajiOf(w), w.en].join(', ')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = 'kaki-words.csv'; a.click(); };
+$('#wl-bulk').onclick = () => { const l = +$('#wl-bulklvl').value; if (!vocab.length || !confirm(`Set all ${vocab.length} words to “${WORD_LVL[l]}”? This replaces their current review schedule.`)) return; vocab.forEach(w => setWordStage(w, l)); renderWords(); flash('Updated all words.'); };
 $('#wl-clear').onclick = () => { if (confirm('Remove all words?')) { vocab = []; saveV(); renderWords(); } };
 function flash(t) { const n = document.createElement('div'); n.textContent = t; n.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d1b19;color:#fff;padding:12px 20px;border-radius:99px;z-index:20;font-weight:600;max-width:90vw'; document.body.appendChild(n); setTimeout(() => n.remove(), 2800); }
 
@@ -486,15 +488,20 @@ function buildSeqQs(m) {
 let Q = null, qpad = null;
 function quizSetup() {
   $('#q-setup').style.display = ''; $('#q-run').style.display = 'none'; const box = $('#q-modes'); box.innerHTML = '';
+  let lv = $('#q-level');
+  if (!lv) { lv = document.createElement('div'); lv.id = 'q-level'; lv.className = 'note'; lv.style.margin = '10px 0'; box.parentNode.insertBefore(lv, box); }
+  const pool0 = eligibleWords(), minS = cfg.minStage ?? 1;
+  lv.innerHTML = `<b>Word quizzes</b> use words at level <select id="q-minstage">${STAGE.map((s, i) => `<option value="${i}" ${i === minS ? 'selected' : ''}>${i === 0 ? 'any (Not started)' : s}</option>`).join('')}</select> or higher — <b>${pool0.length}</b> of ${vocab.length} words qualify.${pool0.length < 2 && vocab.length ? ' Start words with Daily review, or set a word’s level in the Words tab.' : ''}`;
+  $('#q-minstage').onchange = e => { cfg.minStage = +e.target.value; saveC(); quizSetup(); };
   for (const m of MODES) {
-    const usable = m.write ? vocab.filter(w => w.rd && [...w.rd].every(isKana)).length : vocab.length;
-    let ok = m.learned ? learnedSets().length > 0 : (!m.vocab || usable >= m.vocab + (m.write ? 0 : 2));
-    let why = m.learned ? ' — write at least 3 kana correctly “From memory” first' : ' — add more words first';
+    const usable = m.write ? pool0.filter(wordWritable).length : pool0.length;
+    let ok = m.learned ? learnedSets().length > 0 : (!m.vocab || usable >= m.vocab + (m.write ? 0 : 1));
+    let why = m.learned ? ' — write at least 3 kana correctly “From memory” first' : vocab.length ? ' — not enough words at this level yet' : ' — add some words first';
     let d = m.d;
     if (m.review) { const c = reviewQueue().count; ok = c > 0; d = ok ? `${c} item${c === 1 ? '' : 's'} due — kana, kanji and words, scheduled just before you’d forget them` : 'Nothing due right now. Practice some kana, kanji or add words and come back.'; why = ''; }
     const b = document.createElement('button'); b.className = 'mode'; b.style.opacity = ok ? 1 : .5; if (m.review) b.style.borderColor = 'var(--red)';
     b.innerHTML = `<b>${m.t}</b><span>${d}${ok ? '' : why}</span>`;
-    b.onclick = () => ok ? startQuiz(m) : m.review ? flash('Nothing is due yet.') : m.learned ? (show('write'), flash('Pass 3+ kana in “From memory” mode to unlock this.')) : (show('words'), flash('Add some words to unlock this mode.')); box.appendChild(b);
+    b.onclick = () => ok ? startQuiz(m) : m.review ? flash('Nothing is due yet.') : m.learned ? (show('write'), flash('Pass 3+ kana in “From memory” mode to unlock this.')) : (show('words'), flash(vocab.length ? 'Not enough words at this level — lower the level on the Quiz page, or set levels in Words.' : 'Add some words to unlock this mode.')); box.appendChild(b);
   }
 }
 /* ---------- spaced repetition ---------- */
@@ -512,6 +519,16 @@ function srsGrade(id, good) {
 const idKana = (script, ch) => 'k:' + script + ':' + ch;
 const idKanji = ch => 'j:' + ch;
 const idWord = w => 'w:' + w.id;
+const wordWritable = w => w.rd && [...w.rd].every(isKana);
+/* word quizzes only use words at or above the chosen learning level (Not started / Learning / Familiar / Mastered) */
+const eligibleWords = () => vocab.filter(w => stage(idWord(w)) >= (cfg.minStage ?? 1));
+const distractWords = () => { const e = eligibleWords(); return e.length >= 4 ? e : vocab; };
+function setWordStage(w, lvl) {
+  const id = idWord(w), now = Date.now();
+  if (lvl <= 0) delete srs[id];
+  else { const ivl = [0, 1, 5, 25][lvl]; srs[id] = { ease: 2.4, ivl, reps: lvl, lapses: (srs[id] || {}).lapses || 0, due: now + ivl * DAY, first: (srs[id] || {}).first || now, last: now }; }
+  store.save('srs', srs);
+}
 function reviewQueue() {
   const now = Date.now(), items = [];
   for (const script of ['hira', 'kata']) for (const k of kanaList(script)) if (progress[key(script, k.ch)] || srs[idKana(script, k.ch)]) items.push({ id: idKana(script, k.ch), type: 'kana', script, k });
@@ -536,7 +553,7 @@ function qKanji(k, mean) {
   return { kind: 'choice', kj: k, info, big: k.ch, sub: mean ? 'What does it mean?' : 'Pick a reading', speak: kjPrimary(k), opts: shuffle([k, ...uniq]).map(o => ({ label: val(o), jp: !mean, ok: o === k })) };
 }
 function qVocab(w, j2e) {
-  const others = shuffle(vocab.filter(v => v.id !== w.id && (j2e ? v.en : v.jp) !== (j2e ? w.en : w.jp))).slice(0, 3);
+  const others = shuffle(distractWords().filter(v => v.id !== w.id && (j2e ? v.en : v.jp) !== (j2e ? w.en : w.jp))).slice(0, 3);
   return { kind: 'choice', w, big: j2e ? w.jp : w.en, sub: '', bigSm: j2e ? w.jp.length > 4 : w.en.length > 14, speak: w.rd || w.jp, hintRom: j2e ? romajiOf(w) : '',
     opts: shuffle([w, ...others]).map(o => ({ label: j2e ? o.en : o.jp, sub: j2e ? '' : [o.rd && o.rd !== o.jp ? o.rd : '', romajiOf(o)].filter(Boolean).join(' · '), jp: !j2e, ok: o.id === w.id })) };
 }
@@ -557,7 +574,7 @@ function startQuiz(m) {
     const weight = k => { const p = progress['q' + ks + k.ch]; return Math.random() * (1 + (p ? p.ok - p.bad : 0) * .4); };
     qs = [...l].sort((a, b) => weight(a) - weight(b)).slice(0, N).map(k => qKana(k, ks, m.id === 'kread'));
   } else {
-    const pool = m.write ? vocab.filter(w => w.rd && [...w.rd].every(isKana)) : vocab;
+    const pool = m.write ? eligibleWords().filter(wordWritable) : eligibleWords();
     const picks = [...pool].sort((a, b) => (a.box + Math.random() * 1.8) - (b.box + Math.random() * 1.8)).slice(0, N);
     qs = picks.map(w => m.write ? { kind: 'write', w, big: w.en, sub: KANJI.test(w.jp) ? w.jp : '', speak: w.rd } : qVocab(w, m.id === 'vj2e'));
   }
