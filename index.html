@@ -143,7 +143,7 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
 </head>
 <body>
 <header>
-  <div class="brand"><b>書</b>Kaki <small style="font-weight:500;color:var(--mute);font-size:12px">v6</small></div>
+  <div class="brand"><b>書</b>Kaki <small style="font-weight:500;color:var(--mute);font-size:12px">v7</small></div>
   <nav>
     <button data-v="write" class="on">Write</button>
     <button data-v="quiz">Quiz</button>
@@ -202,7 +202,7 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
       <div class="card">
         <h2>Import words</h2>
         <div class="hint2">Paste from Duolingo (unit word lists, or your own notes) or a spreadsheet. One word per line, in any order, e.g.<br>
-          <code>猫, ねこ, cat</code> &nbsp; <code>たべる - to eat</code> &nbsp; <code>水（みず）water</code></div>
+          <code>猫, ねこ, neko, cat</code> &nbsp; <code>たべる - taberu - to eat</code> &nbsp; <code>水（みず）water</code><br>Romaji is optional: if you include it, Kaki uses it as the hint when you write a word, and can fill in the kana from it.</div>
         <textarea id="imp" placeholder="猫, ねこ, cat&#10;食べる, たべる, to eat&#10;ありがとう - thank you"></textarea>
         <div class="row">
           <button class="btn pri" id="imp-go">Add words</button>
@@ -220,9 +220,9 @@ select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--lin
   </section>
 <footer style="max-width:1180px;margin:8px auto 40px;padding:0 22px;color:var(--mute);font-size:13px">Stroke-order data: <a href="https://kanjivg.tagaini.net" target="_blank" rel="noopener">KanjiVG</a> © Ulrich Apel, <a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA 3.0</a>. Kanji meanings and readings: <a href="https://github.com/davidluzgouveia/kanji-data" target="_blank" rel="noopener">kanji-data</a> (derived from KANJIDIC, EDRDG licence). Kaki is not affiliated with Duolingo.</footer>
 </main>
-<script>window.KAKI_HTML=6</script>
-<script src="data/strokes.js?v=6"></script>
-<script src="data/kanji.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script>window.KAKI_HTML=7</script>
+<script src="data/strokes.js?v=7"></script>
+<script src="data/kanji.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

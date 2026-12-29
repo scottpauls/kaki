@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const KAKI_JS = 6;
+const KAKI_JS = 7;
 if (window.KAKI_HTML !== KAKI_JS) {   // page and script are from different versions (stale cache): wipe caches and reload once
   if (!sessionStorage.getItem('kaki_reloaded')) {
     sessionStorage.setItem('kaki_reloaded', '1');
@@ -279,6 +279,69 @@ $('#w-next').onclick = () => { const l = charList(cfg.script), i = l.findIndex(k
 $('#w-spk').onclick = () => wCur && speak(wCur.say || wCur.ch);
 $('#w-palm').checked = cfg.palm; $('#w-palm').onchange = e => { cfg.palm = e.target.checked; saveC(); };
 
+/* ---------- romaji <-> kana ---------- */
+const kataToHira = s => [...s].map(c => /[\u30a1-\u30f6]/.test(c) ? String.fromCodePoint(c.codePointAt(0) - 0x60) : c).join('');
+const R2K = (() => {
+  const t = {}, add = (k, rs) => rs.split(' ').forEach(r => { t[r] = k; });
+  'あいうえお'.split('').forEach((k, i) => { t['aiueo'[i]] = k; });
+  const rows = { k: 'かきくけこ', s: 'さしすせそ', t: 'たちつてと', n: 'なにぬねの', h: 'はひふへほ', m: 'まみむめも', r: 'らりるれろ', g: 'がぎぐげご', z: 'ざじずぜぞ', d: 'だぢづでど', b: 'ばびぶべぼ', p: 'ぱぴぷぺぽ' };
+  for (const [c, ks] of Object.entries(rows)) [...ks].forEach((k, i) => { t[c + 'aiueo'[i]] = k; });
+  add('や', 'ya'); add('ゆ', 'yu'); add('よ', 'yo'); add('わ', 'wa'); add('を', 'wo');
+  add('し', 'shi'); add('ち', 'chi'); add('つ', 'tsu'); add('ふ', 'fu'); add('じ', 'ji');
+  const dg = { ky: 'き', gy: 'ぎ', sh: 'し', sy: 'し', j: 'じ', jy: 'じ', zy: 'じ', ch: 'ち', ty: 'ち', ny: 'に', hy: 'ひ', by: 'び', py: 'ぴ', my: 'み', ry: 'り', dy: 'ぢ' };
+  for (const [p, k] of Object.entries(dg)) for (const [v, sm] of [['a', 'ゃ'], ['u', 'ゅ'], ['o', 'ょ']]) t[p + (p.endsWith('y') || p === 'sh' || p === 'ch' || p === 'j' ? '' : 'y') + v] = k + sm;
+  add('しぇ', 'she'); add('ちぇ', 'che'); add('じぇ', 'je'); add('ふぁ', 'fa'); add('ふぃ', 'fi'); add('ふぇ', 'fe'); add('ふぉ', 'fo');
+  return t;
+})();
+/* romaji (Hepburn/Kunrei, macrons, long vowels, sokuon, n') -> hiragana, or null if it isn't valid romaji */
+function romajiToKana(str) {
+  let s = String(str).toLowerCase().normalize('NFKC').replace(/ā/g, 'aa').replace(/ī/g, 'ii').replace(/ū/g, 'uu').replace(/ē/g, 'ee').replace(/ō/g, 'ou');
+  s = s.replace(/[\s\-.]/g, ''); if (!s || !/^[a-z']+$/.test(s)) return null;
+  let out = '', i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "'") { i++; continue; }
+    if (c === 'n' && s[i + 1] === "'") { out += 'ん'; i += 2; continue; }
+    if (i + 1 < s.length && c === s[i + 1] && /[kstpcgzdbfhjmrwy]/.test(c)) { out += 'っ'; i++; continue; }
+    if (c === 't' && s[i + 1] === 'c') { out += 'っ'; i++; continue; }
+    let m = null; for (const len of [3, 2, 1]) { const sub = s.substr(i, len); if (R2K[sub]) { m = sub; break; } }
+    if (m) { out += R2K[m]; i += m.length; continue; }
+    if (c === 'n') { out += 'ん'; i++; continue; }
+    return null;
+  }
+  return out;
+}
+/* hiragana/katakana -> Hepburn romaji */
+function kanaToRomaji(str) {
+  const s = kataToHira(String(str)).replace(/^(こんにち|こんばん)は$/, '$1わ'); let out = '', i = 0, dbl = false;
+  while (i < s.length) {
+    const c = s[i], n = s[i + 1]; let r = null, len = 1;
+    if (c === 'っ') { dbl = true; i++; continue; }
+    if (n && 'ゃゅょ'.includes(n) && HRO[c]) { const b = HRO[c], v = { 'ゃ': 'a', 'ゅ': 'u', 'ょ': 'o' }[n]; r = b === 'shi' ? 'sh' + v : b === 'chi' ? 'ch' + v : b === 'ji' ? 'j' + v : b.slice(0, -1) + 'y' + v; len = 2; }
+    else if (c === 'ー') { const l = out.slice(-1); r = /[aiueo]/.test(l) ? l : ''; }
+    else if (c === 'ん') r = n && 'あいうえおやゆよ'.includes(n) ? "n'" : 'n';
+    else r = HRO[c] || c;
+    if (dbl && r) { r = (r.startsWith('ch') ? 't' : r[0]) + r; dbl = false; }
+    out += r; i += len;
+  }
+  return out;
+}
+/* do two kana strings sound the same (ignoring お/う and え/い long-vowel spelling, katakana, を/お)? */
+const normSound = k => kataToHira(k).replace(/ー/g, '').replace(/([おこそとのほもよろごぞどぼぽょ])う/g, '$1お').replace(/([えけせてねへめれげぜでべぺ])い/g, '$1え').replace(/を/g, 'お').replace(/ぢ/g, 'じ').replace(/づ/g, 'ず').replace(/は/g, 'わ').replace(/へ/g, 'え');
+const sameSound = (a, b) => normSound(a) === normSound(b);
+const romajiOf = w => w.rom || (w.rd ? kanaToRomaji(w.rd) : '');
+/* older imports kept romaji inside the English text ("neko, cat"): split it out once */
+function migrateWords() {
+  let changed = false;
+  for (const w of vocab) {
+    if (w.rom || !w.en) continue;
+    const toks = w.en.split(/\s*,\s*/); if (toks.length < 2) continue;
+    const k = romajiToKana(toks[0]); if (!k || !(w.rd ? sameSound(k, w.rd) : true)) continue;
+    w.rom = toks[0]; if (!w.rd) w.rd = k; w.en = toks.slice(1).join(', '); changed = true;
+  }
+  if (changed) saveV();
+}
+
 /* ---------- vocab ---------- */
 const JP = /[\u3040-\u30ff\u4e00-\u9fff\u3400-\u4dbf]/, KANJI = /[\u4e00-\u9fff\u3400-\u4dbf]/;
 const kanaOnly = s => [...s].every(c => /[\u3040-\u30ffー]/.test(c));
@@ -289,13 +352,21 @@ function parseVocab(text) {
     line = line.replace(/[（(]([^)）]*)[)）]/g, (m, a) => JP.test(a) ? ',' + a + ',' : ' ' + a + ' ');
     let toks = line.includes('\t') ? line.split('\t') : line.split(/\s*[,;、，|]\s*|\s+[-–—:=]\s+/);
     toks = toks.map(t => t.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-    let jp = toks.filter(t => JP.test(t)), en = toks.filter(t => !JP.test(t)).join(', ');
-    if (!jp.length && toks.length) { continue; }
-    if (!en) { const m = jp[jp.length - 1].match(/^([\u3040-\u30ff\u4e00-\u9fffー・\s]+?)\s+([A-Za-z].*)$/); if (m) { jp = [m[1].trim()]; en = m[2]; } }
-    if (!jp.length || !en) continue;
+    let jp = toks.filter(t => JP.test(t)), lat = toks.filter(t => !JP.test(t));
+    if (!jp.length) continue;
+    if (!lat.length) { const m = jp[jp.length - 1].match(/^([\u3040-\u30ff\u4e00-\u9fffー・\s]+?)\s+([A-Za-z].*)$/); if (m) { jp = [m[1].trim()]; lat = [m[2]]; } }
+    if (!jp.length || !lat.length) continue;
     let word = jp.find(t => KANJI.test(t)) || jp[0], rd = jp.find(t => t !== word && kanaOnly(t)) || (kanaOnly(word) ? word : '');
     word = word.replace(/\s+/g, ''); rd = rd.replace(/\s+/g, '');
-    out.push({ jp: word, rd, en: en.trim() });
+    /* a Latin token that spells the kana reading is the romaji; with no kana reading, a leading valid-romaji token followed by the meaning is */
+    let rom = '', ri = -1;
+    if (lat.length > 1) ri = rd ? lat.findIndex(t => { const k = romajiToKana(t); return k && sameSound(k, rd); }) : (romajiToKana(lat[0]) ? 0 : -1);
+    if (ri < 0 && rd && lat.length === 1 && /\s/.test(lat[0])) {   // "mizu water" with no separator: romaji is the leading word(s)
+      const parts = lat[0].split(/\s+/);
+      for (let k = 1; k < parts.length; k++) { const pre = parts.slice(0, k).join(' '), kk = romajiToKana(pre); if (kk && sameSound(kk, rd)) { rom = pre; lat = [parts.slice(k).join(' ')]; break; } }
+    }
+    if (ri >= 0) { rom = lat[ri]; lat = lat.filter((_, i) => i !== ri); if (!rd) rd = romajiToKana(rom); }
+    out.push({ jp: word, rd, rom, en: lat.join(', ').trim() });
   }
   return out;
 }
@@ -341,14 +412,14 @@ function renderWords() {
   for (const w of vocab) {
     const r = document.createElement('div'); r.className = 'wrow';
     r.innerHTML = `<div class="jp"></div><div class="jp" style="font-size:16px;color:var(--mute)"></div><div></div><div class="pill">lvl ${w.box}</div><button class="x" title="Remove">×</button>`;
-    r.children[0].textContent = w.jp; r.children[1].textContent = w.rd && w.rd !== w.jp ? w.rd : ''; r.children[2].textContent = w.en;
+    r.children[0].textContent = w.jp; r.children[1].textContent = w.rd && w.rd !== w.jp ? w.rd : ''; const rmj = romajiOf(w); if (rmj) { const sm = document.createElement('small'); sm.style.cssText = 'display:block;font-family:inherit'; sm.textContent = rmj; r.children[1].appendChild(sm); } r.children[2].textContent = w.en;
     r.children[4].onclick = () => { vocab = vocab.filter(v => v.id !== w.id); saveV(); renderWords(); }; box.appendChild(r);
   }
 }
 $('#imp-go').onclick = () => { const t = $('#imp').value, p = parseVocab(t), n = addWords(p); $('#imp').value = ''; renderWords(); flash(`Added ${n} word${n === 1 ? '' : 's'}${p.length < t.split('\n').filter(x => x.trim()).length ? ' (some lines were skipped — each needs Japanese + English)' : ''}.`); };
 $('#imp-starter').onclick = () => { const n = addWords(parseVocab(STARTER)); renderWords(); flash(`Added ${n} starter words.`); };
 $('#imp-file').onchange = async e => { const f = e.target.files[0]; if (!f) return; const n = addWords(parseVocab(await f.text())); e.target.value = ''; renderWords(); flash(`Imported ${n} words from ${f.name}.`); };
-$('#wl-export').onclick = () => { const t = vocab.map(w => [w.jp, w.rd, w.en].join(', ')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = 'kaki-words.csv'; a.click(); };
+$('#wl-export').onclick = () => { const t = vocab.map(w => [w.jp, w.rd, romajiOf(w), w.en].join(', ')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = 'kaki-words.csv'; a.click(); };
 $('#wl-clear').onclick = () => { if (confirm('Remove all words?')) { vocab = []; saveV(); renderWords(); } };
 function flash(t) { const n = document.createElement('div'); n.textContent = t; n.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d1b19;color:#fff;padding:12px 20px;border-radius:99px;z-index:20;font-weight:600;max-width:90vw'; document.body.appendChild(n); setTimeout(() => n.remove(), 2800); }
 
@@ -438,8 +509,8 @@ function qKanji(k, mean) {
 }
 function qVocab(w, j2e) {
   const others = shuffle(vocab.filter(v => v.id !== w.id && (j2e ? v.en : v.jp) !== (j2e ? w.en : w.jp))).slice(0, 3);
-  return { kind: 'choice', w, big: j2e ? w.jp : w.en, sub: '', bigSm: j2e ? w.jp.length > 4 : w.en.length > 14, speak: w.rd || w.jp,
-    opts: shuffle([w, ...others]).map(o => ({ label: j2e ? o.en : o.jp, sub: j2e ? '' : (o.rd && o.rd !== o.jp ? o.rd : ''), jp: !j2e, ok: o.id === w.id })) };
+  return { kind: 'choice', w, big: j2e ? w.jp : w.en, sub: '', bigSm: j2e ? w.jp.length > 4 : w.en.length > 14, speak: w.rd || w.jp, hintRom: j2e ? romajiOf(w) : '',
+    opts: shuffle([w, ...others]).map(o => ({ label: j2e ? o.en : o.jp, sub: j2e ? '' : [o.rd && o.rd !== o.jp ? o.rd : '', romajiOf(o)].filter(Boolean).join(' · '), jp: !j2e, ok: o.id === w.id })) };
 }
 function startQuiz(m) {
   const N = 10; let qs = [];
@@ -477,8 +548,9 @@ function nextQ() {
   const q = Q.qs[Q.i]; q.done = false;
   const head = qHead();
   if (q.kind === 'choice') {
-    run.innerHTML = `${head}<div class="prompt"><div class="q ${q.bigSm ? 'sm' : ''} ${/[\u3040-\u9fff]/.test(q.big) ? 'jp' : ''}">${q.big}</div><div class="sub">${q.sub || '&nbsp;'}</div></div><div class="opts"></div><div class="fb" id="q-fb"></div><div class="row" style="justify-content:center"><button class="spk" id="q-spk">🔊</button><button class="btn pri" id="q-next" style="visibility:hidden">Next →</button></div>`;
+    run.innerHTML = `${head}<div class="prompt"><div class="q ${q.bigSm ? 'sm' : ''} ${/[\u3040-\u9fff]/.test(q.big) ? 'jp' : ''}">${q.big}</div><div class="sub">${q.sub || '&nbsp;'}</div></div><div class="opts"></div><div class="fb" id="q-fb"></div><div class="row" style="justify-content:center"><button class="spk" id="q-spk">🔊</button><button class="btn" id="q-hintrom" style="display:none">💡 Romaji</button><button class="btn pri" id="q-next" style="visibility:hidden">Next →</button></div>`;
     const box = $('.opts', run);
+    if (q.hintRom) { const hb = $('#q-hintrom'); hb.style.display = ''; hb.onclick = () => { $('.sub', run).textContent = q.hintRom; hb.style.display = 'none'; }; }
     q.opts.forEach(o => { const b = document.createElement('button'); b.className = 'opt' + (o.jp ? ' jp jpo' : ''); b.innerHTML = o.label + (o.sub ? `<small>${o.sub}</small>` : ''); b.onclick = () => answer(q, o, b, box); box.appendChild(b); });
   } else if (q.kind === 'say') {
     renderSay(q, head);
@@ -486,7 +558,7 @@ function nextQ() {
     const dict = q.kind === 'dictate';
     run.innerHTML = `${head}<div class="prompt"><div class="q sm">${q.big}</div><div class="sub jp" style="font-size:26px">${q.sub || '&nbsp;'}</div><div class="sub jp" id="q-built" style="font-size:40px;letter-spacing:.08em;min-height:52px;color:var(--ink)"></div></div>
       <svg id="q-pad" class="pad" viewBox="0 0 109 109"></svg><div class="msg" id="q-msg"></div>
-      <div class="row" style="justify-content:center"><button class="spk" id="q-spk" title="${dict ? 'Play again' : 'Hear it'}">🔊</button><button class="btn" id="q-undo">↶ Undo</button><button class="btn" id="q-clear">Clear</button><button class="btn" id="q-hint">${dict ? 'Show romaji' : 'Show reading'}</button><button class="btn red" id="q-check">Check</button><button class="btn pri" id="q-cont" style="display:none">Next →</button></div>`;
+      <div class="row" style="justify-content:center"><button class="spk" id="q-spk" title="${dict ? 'Play again' : 'Hear it'}">🔊</button><button class="btn" id="q-undo">↶ Undo</button><button class="btn" id="q-clear">Clear</button><button class="btn" id="q-hint">${dict || q.w ? 'Show romaji' : 'Show reading'}</button><button class="btn red" id="q-check">Check</button><button class="btn pri" id="q-cont" style="display:none">Next →</button></div>`;
     writeStep(q);
     if (dict) playSeq(q);
   }
@@ -557,7 +629,7 @@ function speechFeedback(q, ev) {
   if (!ev.cand) lines.unshift('I couldn’t make out any kana in that.');
   return [...lines, ...tips];
 }
-window.KAKI_TEST = { evaluateSpeech, kanaCandidates, tipFor, speechFeedback, alignKana };
+window.KAKI_TEST = { parseVocab: (...a) => parseVocab(...a), romajiToKana: (...a) => romajiToKana(...a), kanaToRomaji: (...a) => kanaToRomaji(...a), sameSound: (...a) => sameSound(...a), evaluateSpeech, kanaCandidates, tipFor, speechFeedback, alignKana };
 /* spoken correction: say the right sequence (mistakes repeated slowly), then contrast each confusion: what you said, then the right sound */
 async function correctSeq(q, wrong, subs = []) {
   const tok = q.tok = (q.tok > 0 ? q.tok : 0) + 1, live = () => q.tok === tok && Q && Q.qs[Q.i] === q;
@@ -649,7 +721,7 @@ function writeStep(q) {
   qpad = new SeqPad($('#q-pad'), chars); qpad.penSeen = wpad.penSeen;
   const msg = $('#q-msg'); msg.className = 'msg';
   msg.textContent = n > 1 ? `Write all ${n} characters, left to right, then press Check.` : 'Write the character, then press Check.';
-  $('#q-hint').onclick = () => { q.hinted = true; msg.className = 'msg'; msg.textContent = q.seq ? `Romaji: ${q.seq.map(c => c.ro).join(' ')}` : q.kj ? kjReadings(q.kj) : `Reading: ${q.w.rd}`; };
+  $('#q-hint').onclick = () => { q.hinted = true; msg.className = 'msg'; msg.textContent = q.seq ? `Romaji: ${q.seq.map(c => c.ro).join(' ')}` : q.kj ? kjReadings(q.kj) : `Romaji: ${romajiOf(q.w)}`; };
   $('#q-undo').onclick = () => qpad.undo(); $('#q-clear').onclick = () => qpad.clear();
   $('#q-check').style.display = ''; $('#q-cont').style.display = 'none';
   $('#q-check').onclick = () => {
@@ -772,6 +844,7 @@ function renderProgress() {
 }
 
 /* ---------- init ---------- */
+migrateWords();
 $$('#w-script button').forEach(b => b.classList.toggle('on', b.dataset.s === cfg.script));
 renderList(); selectKana(charList(cfg.script)[0]);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
